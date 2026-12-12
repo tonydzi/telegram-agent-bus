@@ -4,9 +4,18 @@ jobs:
   demo:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.9", "3.11", "3.13"]
+        # ubuntu-latest (26.04) has no Python 3.9 build for setup-python; keep 3.9
+        # covered on Linux by pinning that one job to the previous LTS image.
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
