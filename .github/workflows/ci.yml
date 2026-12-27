@@ -16,6 +16,8 @@ jobs:
         include:
           - os: ubuntu-24.04
             python: "3.9"
+          - os: windows-latest
+            python: "3.11"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,3 +27,5 @@ jobs:
         run: python bus.py selftest
       - name: demo (seven scenarios, self-checking)
         run: python demo.py
+      - name: local writer and address regressions
+        run: python -m unittest -v test_reliability

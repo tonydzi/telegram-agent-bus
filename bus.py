@@ -62,8 +62,32 @@ def new_id():
     return uuid.uuid4().hex[:8]
 
 
+_NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+
+
+def _valid_name(name):
+    return isinstance(name, str) and _NAME.fullmatch(name) is not None
+
+
+def _valid_recipient(name):
+    return name == "*" or _valid_name(name)
+
+
+class AddressError(ValueError):
+    pass
+
+
+def _machine_name(name):
+    if not _valid_name(name):
+        raise AddressError("invalid machine address %r (use 1-32 letters, digits, _, . or -)" % name)
+    return name
+
+
 def envelope(frm, to, kind, body, ref=None, eid=None, ts=None):
     """Build an envelope. `ref` points at the id this ACKs or reports on."""
+    _machine_name(frm)
+    if not _valid_recipient(to):
+        raise AddressError("invalid recipient address %r (use one machine name or '*' for all peers)" % to)
     if kind not in KINDS:
         raise ValueError("unknown kind: %r (want one of %s)" % (kind, ", ".join(KINDS)))
     return {
@@ -111,11 +135,9 @@ def from_wire(text):
         return None
     if env.get("v") != V or env.get("kind") not in KINDS:
         return None
-    for field in ("id", "frm", "to"):
-        if not isinstance(env.get(field), str) or not env[field]:
-            return None
-    if not re.match(r"^[A-Za-z0-9_.-]{1,32}$", env["frm"]) or \
-       not re.match(r"^[A-Za-z0-9_.*-]{1,32}$", env["to"]):
+    if not isinstance(env.get("id"), str) or not env["id"]:
+        return None
+    if not _valid_name(env.get("frm")) or not _valid_recipient(env.get("to")):
         return None
     return env
 
@@ -123,6 +145,30 @@ def from_wire(text):
 # --------------------------------------------------------------------------
 # ledger  (append-only, one shard per machine, corrupt lines survivable)
 # --------------------------------------------------------------------------
+
+def _append_line(path, line):
+    """Serialize local writers before opening the data file (including on Windows).
+
+    Keep the sidecar: unlinking it while another writer waits would split the lock.
+    The OS releases the lock if a writer exits unexpectedly.
+    """
+    with open(path + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            # POSIX flock is released when this file description closes.
+
 
 class Ledger(object):
     """Append-only JSONL record of everything this machine sent and saw.
@@ -133,16 +179,14 @@ class Ledger(object):
     """
 
     def __init__(self, root, machine):
-        self.machine = machine
+        self.machine = _machine_name(machine)
         self.dir = os.path.join(root, "ledger")
         self.path = os.path.join(self.dir, machine + ".jsonl")
-        if not os.path.isdir(self.dir):
-            os.makedirs(self.dir)
+        os.makedirs(self.dir, exist_ok=True)
 
     def append(self, direction, env):
         rec = {"ts": now_iso(), "dir": direction, "env": env}
-        with open(self.path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        _append_line(self.path, json.dumps(rec, ensure_ascii=False))
         return rec
 
     def read(self):
@@ -224,16 +268,14 @@ class FileTransport(object):
     name = "file"
 
     def __init__(self, root, machine):
-        self.machine = machine
+        self.machine = _machine_name(machine)
         self.dir = os.path.join(root, "wire")
         self.cursor_path = os.path.join(root, "cursor-%s.json" % machine)
-        if not os.path.isdir(self.dir):
-            os.makedirs(self.dir)
+        os.makedirs(self.dir, exist_ok=True)
 
     def send(self, env):
         path = os.path.join(self.dir, self.machine + ".outbox")
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(to_wire(env).replace("\n", "\\n") + "\n")
+        _append_line(path, to_wire(env).replace("\n", "\\n"))
 
     def _cursors(self):
         if os.path.isfile(self.cursor_path):
@@ -254,7 +296,8 @@ class FileTransport(object):
             sender = fname[:-len(".outbox")]
             if sender == self.machine:
                 continue                      # we do not read our own echo
-            lines = open(os.path.join(self.dir, fname), "r", encoding="utf-8").read().splitlines()
+            with open(os.path.join(self.dir, fname), "r", encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
             start = int(cur.get(sender, 0))
             for line in lines[start:]:
                 env = from_wire(line.replace("\\n", "\n"))
@@ -282,7 +325,7 @@ class TelegramTransport(object):
     name = "telegram"
 
     def __init__(self, root, machine, client=None, chat=None):
-        self.machine = machine
+        self.machine = _machine_name(machine)
         self.cursor_path = os.path.join(root, "tg-cursor-%s.json" % machine)
         if client is not None:
             # Injected client: used by demo.py scenario G to exercise the
@@ -356,11 +399,10 @@ def make_transport(name, root, machine):
 
 class Bus(object):
     def __init__(self, machine=None, root=None, transport="file"):
-        self.machine = machine or os.environ.get("ABUS_MACHINE") or "UNNAMED"
+        self.machine = _machine_name(machine or os.environ.get("ABUS_MACHINE") or "UNNAMED")
         self.root = root or os.environ.get("ABUS_DIR") or os.path.join(
             os.path.expanduser("~"), ".abus")
-        if not os.path.isdir(self.root):
-            os.makedirs(self.root)
+        os.makedirs(self.root, exist_ok=True)
         self.ledger = Ledger(self.root, self.machine)
         self.transport = make_transport(transport, self.root, self.machine)
 
@@ -496,7 +538,10 @@ def main(argv=None):
     if not getattr(args, "func", None):
         p.print_help()
         return 2
-    return args.func(args)
+    try:
+        return args.func(args)
+    except AddressError as exc:
+        p.error(str(exc))
 
 
 if __name__ == "__main__":
