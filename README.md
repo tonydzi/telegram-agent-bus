@@ -33,7 +33,7 @@ For the Telegram transport also run `pip install telethon` (ideally inside a vir
 
 ### Configure
 Needed only for the real Telegram transport; the demo and selftest need none of this. Copy `.env.example` to `.env`, fill it in, then load it with `set -a; . ./.env; set +a` (bash/zsh). On Windows PowerShell set each variable yourself, e.g. `$env:ABUS_MACHINE="HUB"; $env:ABUS_TRANSPORT="telegram"` (the `.env` file is not read by the Python code, and a literal `~` in `ABUS_DIR` is not expanded outside a POSIX shell, so use a full path there). Variables:
-- `ABUS_MACHINE`: this machine's name, e.g. `HUB`. Each machine needs its own.
+- `ABUS_MACHINE`: a unique 1–32 character name (ASCII letters, digits, underscore, dot or hyphen), e.g. `HUB`. Address a single peer by name or use `'*'` to broadcast. `B+C` and partial wildcards are not addresses.
 - `ABUS_DIR`: state folder (default `~/.abus`).
 - `ABUS_TRANSPORT`: `file` or `telegram`.
 - Telegram only: `ABUS_TG_API_ID`, `ABUS_TG_API_HASH`, `ABUS_TG_CHAT` (group chat id), optional `ABUS_TG_SESSION`. The human provides these; never invent them.
@@ -179,8 +179,16 @@ Full setup notes, the failure modes, and what each variable means:
 - **No encryption beyond Telegram's own.** Group messages are readable by
   everyone in the group and by Telegram. Do not put secrets on this rail.
   Capability names and results, yes. Tokens, no.
-- **The file transport in [bus.py](bus.py) has no locking.** It relies on append-only writes and one
-  writer per file. That has held for us; it is not a distributed log.
+- **Local append locks, not a distributed log.** Processes on one host lock a sidecar
+  before each append to the same ledger shard or file outbox. Leave the `.lock` files in
+  place; an empty file does not mean anyone holds its lock. On Windows, a writer reports an
+  error if the OS cannot acquire the lock after ten attempts. Keep unique machine names across
+  synced hosts, and one inbox consumer per machine: locks do not coordinate separate copies of
+  a folder, protect cursors, or make delivery and ledger writes one transaction.
+  In three runs on Linux (tmpfs, Python 3.12.16), four writers sending 2,000 messages each
+  produced exactly 8,000 ledger records and 8,000 file messages per run, with no bad ledger
+  lines. No loss was observed at this load on Linux **before** the fix either. To repeat the
+  stress test and check actual lock exclusion: `python -m unittest -v test_reliability`.
 - **Ordering is per-sender.** There is no global clock and no attempt at one.
 - **This is an example, not a framework.** It is meant to be read in one sitting
   and modified. The production system it was distilled from is 903 lines in its
