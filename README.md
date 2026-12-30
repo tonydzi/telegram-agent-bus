@@ -10,7 +10,7 @@ Lets an AI agent on one computer send a task to an agent on another computer thr
 2. Run `python demo.py`. It needs no Telegram account, no packages and no network.
 3. When you want the real thing, follow "Real Telegram, in about ten minutes" in Details.
 
-**Done when:** the demo ends with `22/22 checks passed`.
+**Done when:** the demo ends with `25/25 checks passed`.
 
 > Want an AI agent to do it for you? Paste this to Claude Code / Codex / Cursor:
 > "Read the 'For AI agents' section of https://github.com/tonydzi/telegram-agent-bus and set it up for me."
@@ -43,7 +43,7 @@ Needed only for the real Telegram transport; the demo and selftest need none of 
 python demo.py
 python bus.py selftest
 ```
-Expected: `demo.py` prints `22/22 checks passed` and `verdict: the protocol does what the README says`, exit code 0. `selftest` prints `10/10 passed`, exit code 0. Both exit non-zero if a check fails. The live Telegram path is not covered by these checks. Verify it by hand, with the human present: the first `python peer.py --machine HUB` asks interactively for the Telegram phone number and login code (a step only the human can do). Then, from the other machine (with its own `ABUS_MACHINE`, e.g. `LAPTOP`), run `python bus.py --transport telegram send HUB "uptime"`, which prints `sent #<id> LAPTOP -> HUB (TASK)`. After about one peer interval (20 s by default) run `python bus.py --transport telegram inbox`, which should list a `RESULT` from HUB, then `python bus.py --transport telegram status`, which should print `nothing outstanding - every TASK sent has a RESULT back`. The peer answers only `ping`, `uptime`, `disk` and `echo`.
+Expected: `demo.py` prints `25/25 checks passed` and `verdict: the protocol does what the README says`, exit code 0. `selftest` prints `10/10 passed`, exit code 0. Both exit non-zero if a check fails. The live Telegram path is not covered by these checks. Verify it by hand, with the human present: the first `python peer.py --machine HUB` asks interactively for the Telegram phone number and login code (a step only the human can do). Then, from the other machine (with its own `ABUS_MACHINE`, e.g. `LAPTOP`), run `python bus.py --transport telegram send HUB "uptime"`, which prints `sent #<id> LAPTOP -> HUB (TASK)`. After about one peer interval (20 s by default) run `python bus.py --transport telegram inbox`, which should list a `RESULT` from HUB, then `python bus.py --transport telegram status`, which should print `nothing outstanding - every TASK sent has a RESULT back`. The peer answers only `ping`, `uptime`, `disk` and `echo`.
 
 ### Uninstall / rollback
 Stop any running `peer.py`. Delete the repo folder and the state folder `ABUS_DIR`. To remove the Telegram login, delete the `.session` file in `ABUS_DIR` and end that session in Telegram under Settings, Devices.
@@ -60,26 +60,44 @@ Stop any running `peer.py`. Delete the repo folder and the state folder `ABUS_DI
 
 Not a phone remote for one agent. That already exists a dozen times over. This is the other direction: machine A's agent asks machine B's agent for something, and neither machine needs a public IP, an open port, a VPN, or a server. The transport is a group chat you are already in.
 
+To try both machines in one checkout, start with an empty state directory.
+Set `ABUS_DIR=.abus`, `ABUS_TRANSPORT=file` and `ABUS_MACHINE=HUB` in your
+environment. The peer overrides the machine name for one turn.
+
 ```
-$ ABUS_MACHINE=HUB python bus.py send LAPTOP "disk /"
-sent #76046038 HUB -> LAPTOP (TASK)
+$ python bus.py send LAPTOP "echo hello"
+sent #1cfd006a HUB -> LAPTOP (TASK)
 
-$ ABUS_MACHINE=HUB python bus.py status
-machine=HUB  ledger=/tmp/abus-live/ledger/HUB.jsonl  corrupt_lines=0
+$ python bus.py status
+machine=HUB  ledger=.abus\ledger\HUB.jsonl  corrupt_lines=0
 ID         TO         ACKED  AGE_MIN  BODY
-#76046038  LAPTOP     NO     0.0      disk /
+#1cfd006a  LAPTOP     NO     0.0      echo hello
 
-# ... on the laptop, wherever it is ...
 $ python peer.py --machine LAPTOP --once
-  <- TASK #76046038 from HUB: disk /
-  -> RESULT #76046038: /: 270.1 GB free of 1000.2 GB
+peer LAPTOP up  transport=file  state=.abus
+  <- TASK #1cfd006a from HUB: echo hello
+  -> RESULT #1cfd006a: hello
 
-$ ABUS_MACHINE=HUB python bus.py status
+$ python bus.py status
+machine=HUB  ledger=.abus\ledger\HUB.jsonl  corrupt_lines=0
+ID         TO         ACKED  AGE_MIN  BODY
+#1cfd006a  LAPTOP     NO     0.0      echo hello
+
+$ python bus.py inbox
+#1c581554 ACK       from LAPTOP
+#be945a41 RESULT    from LAPTOP     hello
+
+$ python bus.py status
+machine=HUB  ledger=.abus\ledger\HUB.jsonl  corrupt_lines=0
 nothing outstanding - every TASK sent has a RESULT back
 ```
 
-That transcript is unedited output of those four commands on the file transport,
-which is the same code path the Telegram transport plugs into.
+`status` reads only HUB's local ledger. LAPTOP has already replied at the
+second `status`, but HUB still lists the task until `inbox` records the
+reply. If a peer is running on HUB, it picks up replies on its own.
+
+This run used the file transport on Windows. IDs, ages and path separators
+can vary.
 
 ## Check it before you believe it
 
@@ -91,7 +109,7 @@ python demo.py
 
 No packages, no network, no Telegram account, no API key. Two peers run in one
 process over the file transport and seven scenarios assert their own end state,
-so the exit code is the verdict. On a fresh clone it prints `22/22 checks passed`.
+so the exit code is the verdict. On a fresh clone it prints `25/25 checks passed`.
 
 `python bus.py selftest` is the smaller, faster version: 10 checks on the pure
 envelope and queue logic.
