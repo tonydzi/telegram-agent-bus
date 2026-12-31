@@ -35,7 +35,10 @@ import os
 import shutil
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from io import StringIO
+from unittest.mock import patch
 
 import bus as busmod
 import peer as peermod
@@ -96,6 +99,25 @@ def scenario_a(root):
     body = [r["env"]["body"] for r in inbound if r["env"]["kind"] == "RESULT"][0]
     print("   RESULT body: %s" % body)
     check("the work actually ran", "GB" in body, body)
+
+    # Repeat the round trip from the README without a peer running on HUB.
+    env = hub.send(LAPTOP, "echo hello")
+    with patch.dict(os.environ, ABUS_DIR=root, ABUS_MACHINE=HUB, ABUS_TRANSPORT="file"):
+        with redirect_stdout(StringIO()):
+            peermod.main(["--machine", LAPTOP, "--once"])
+        with redirect_stdout(StringIO()) as before:
+            pending = busmod.main(["status"])
+        with redirect_stdout(StringIO()) as inbox:
+            received = busmod.main(["inbox"])
+        with redirect_stdout(StringIO()) as after:
+            done = busmod.main(["status"])
+
+    check("status still lists the task after LAPTOP replies",
+          pending == 0 and "#" + env["id"] in before.getvalue(), before.getvalue())
+    check("inbox can still pick up the RESULT",
+          received == 0 and "RESULT" in inbox.getvalue(), inbox.getvalue())
+    check("status clears the task after inbox",
+          done == 0 and "nothing outstanding" in after.getvalue(), after.getvalue())
 
 
 def scenario_b(root):

@@ -46,7 +46,7 @@ Report that to your human before you write any code. It saves an afternoon.
 ## How to verify any of this in 30 seconds
 
 ```bash
-python demo.py        # 22 checks, offline, exit code is the verdict
+python demo.py        # 25 checks, offline, exit code is the verdict
 python bus.py selftest # 10 checks on the pure logic
 ```
 
